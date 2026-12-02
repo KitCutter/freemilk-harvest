@@ -2,7 +2,11 @@ name: hello
 on:
   workflow_dispatch:
 jobs:
-  t:
+  linux:
     runs-on: ubuntu-latest
     steps:
-      - run: echo "hello from $(uname -s) $(date -u)"
+      - run: echo "linux ok"
+  mac:
+    runs-on: macos-26
+    steps:
+      - run: sw_vers && uname -m
