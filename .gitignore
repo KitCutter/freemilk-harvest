@@ -1,0 +1,13 @@
+# Never commit credentials. run.sh does `git add -A` before pushing, so
+# anything sitting in this directory would be pushed to the new repo.
+credentials.json
+capture*.har
+token
+*.token
+.env
+.env.*
+shots/
+*.png
+*.jpg
+__pycache__/
+.git-credentials

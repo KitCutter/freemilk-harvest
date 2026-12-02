@@ -1,0 +1,93 @@
+name: mac-harvest
+# FreeMilk 2.4.0 is a Mac Catalyst app (UIDeviceFamily=6, Team Direct
+# provisioning profile, 0 provisioned devices). It needs a GUI session, so
+# this cannot run on ubuntu-latest; macOS runners only.
+#
+# NOTE (2026-12): tmate's public relay ssh.tmate.io was shut down in
+# July 2025 and the hosted service never came back (tmate-io/tmate#336), so
+# mxschmitt/action-tmate can no longer hand out a session. This workflow
+# uses owenthereal/action-upterm instead, whose public relay is alive.
+on:
+  workflow_dispatch:
+    inputs:
+      keepalive_minutes:
+        description: "How long to keep the runner up after the ssh is reported"
+        required: false
+        default: "30"
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: runner facts
+        run: |
+          sw_vers
+          arch
+          echo "python: $(python3 --version)"
+
+      - name: install app
+        run: |
+          set -euxo pipefail
+          curl -fsSL -o /tmp/FreeMilk.dmg https://updates.freemilk.ai/FreeMilk.dmg
+          ls -l /tmp/FreeMilk.dmg
+          hdiutil attach -nobrowse -quiet /tmp/FreeMilk.dmg
+          APP=$(find /Volumes -maxdepth 2 -name '*.app' -type d | head -1)
+          echo "APP=$APP"
+          cp -R "$APP" /Applications/
+          xattr -dr com.apple.quarantine "/Applications/$(basename "$APP")" || true
+          defaults read "/Applications/$(basename "$APP")/Contents/Info.plist" \
+            CFBundleIdentifier CFBundleShortVersionString CFBundleVersion
+          brew install cliclick >/tmp/brew.log 2>&1 || true
+          echo READY
+
+      # Detached so the job continues and can post the connection line.
+      # limit-access-to-actor means only the SSH keys registered on the
+      # account that triggered the run can join.
+      - name: ssh access via upterm
+        id: upterm
+        continue-on-error: true
+        uses: owenthereal/action-upterm@v2
+        with:
+          limit-access-to-actor: true
+          detached: true
+          wait-timeout-minutes: 120
+
+      - name: report ssh
+        if: always()
+        env:
+          SSH_LINE: ${{ steps.upterm.outputs.ssh-command }}
+          JOIN_LINE: ${{ steps.upterm.outputs.join-command }}
+        run: |
+          # Pass the values via env, never as argv: on the runner they would
+          # otherwise show up in `ps` and in the step log.
+          python3 - <<'PY'
+          import json, os, urllib.request
+          ssh_line = os.environ.get("SSH_LINE", "")
+          join_line = os.environ.get("JOIN_LINE", "")
+          body = "ssh=%s\njoin=%s" % (ssh_line, join_line)
+          url = ("https://api.github.com/repos/%s/issues/1/comments"
+                 % os.environ["GITHUB_REPOSITORY"])
+          req = urllib.request.Request(url, data=json.dumps({"body": body}).encode(),
+                                       method="POST")
+          req.add_header("Authorization", "Bearer " + os.environ["GH_TOKEN"])
+          req.add_header("Content-Type", "application/json")
+          try:
+              urllib.request.urlopen(req, timeout=30).read()
+              print("reported")
+          except Exception as exc:
+              print("report failed:", type(exc).__name__)
+          PY
+
+      - name: keep alive
+        if: always()
+        run: sleep $(( ${{ inputs.keepalive_minutes }} * 60 ))
