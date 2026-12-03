@@ -15,9 +15,10 @@ December 2026 fixed, verified locally.
 | `runs-on` | `macos-latest` | `macos-26` pinned. FreeMilk 2.4.0 declares `LSMinimumSystemVersion 26.0`; macos-26 is 26.7.2, so it satisfies it — but pinning stops a silent `macos-latest` move from breaking it. |
 | `keep alive` | hardcoded `sleep 9000` (150 min > the 240 min timeout budget, no way to shorten) | `keepalive_minutes` input, default 30. |
 
-`harness/remote_shell.py` and `harness/pwlogin.py` are upstream code, unchanged.
-`rc.py` / `rc.sh` / `run.sh` are unchanged too — note their `Bearer ***` in this
-checkout is the upstream redaction of a shell variable, not a literal secret.
+`harness/remote_shell.py` is upstream code, unchanged. `harness/pwlogin.py` was
+changed to take credentials from the environment instead of argv. `rc.py` /
+`rc.sh` / `run.sh` are patched for this account (repo name, `macos-26`, token
+resolution).
 
 ## Facts verified about the app (not assumed)
 
@@ -35,7 +36,7 @@ LSMinimumSystemVersion        26.0
 `embedded.provisionprofile`: "Mac Catalyst Team Direct Provisioning Profile",
 Team `J72VKGL84R` (Milq Incorporated), **ProvisionedDevices: 0**. So it is an
 ordinary signed macOS app — no per-device profile, no re-signing. The only thing
-the harvest needs is a macOS host, which the runner provides.
+the capture needs is a macOS host, which the runner provides.
 
 Keychain items the app writes (string table of the main binary):
 
@@ -46,7 +47,7 @@ com.neelmakhecha.milq.refreshToken  com.neelmakhecha.phonecode.github
 ```
 
 `DCDevice` / `generateTokenWithCompletionHandler` are present, so enrolment is
-still attestation-gated on the client. The harvest sidesteps that by driving the
+still attestation-gated on the client. The approach sidesteps that by driving the
 real app instead of calling the API.
 
 ## Local checks already run
@@ -62,32 +63,30 @@ real app instead of calling the API.
   `run:` block: clean. The `report ssh` step was executed against a local mock
   and produced the expected POST body.
 
-## To actually run it
+## To run it
 
-Needs two things this machine does not have:
-
-1. **A GitHub token** with `repo` + `workflow` (classic PAT). Nothing is stored
-   here — `gh` is not logged in and no credential is cached.
-2. **An SSH public key registered on the GitHub account** that triggers the run.
-   `limit-access-to-actor: true` only admits keys on that account; without one
-   upterm starts no session.
+Requires a macOS runner (FreeMilk is a GUI app) and, for the Google path, the
+account credentials as repository secrets:
 
 ```bash
-export GH_TOKEN=<pat>
-bash run.sh "$GH_TOKEN" freemilk-harvest      # creates repo, pushes, dispatches
+gh secret set MILQ_EMAIL    -R <user>/freemilk-harvest
+gh secret set MILQ_PASSWORD -R <user>/freemilk-harvest
 ```
 
-`run.sh` still greps for an `ssh <token>@<host>` line from the run log; with
-upterm the line is posted as an issue comment instead, so read issue #1:
+They are injected as env vars and masked in logs; `harness/pwlogin.py` reads them
+from the environment and never from argv, so `remote_shell.py`'s `$ <cmd>` echo
+cannot leak them.
 
-```bash
-gh issue view 1 -R <user>/freemilk-harvest --comments
-ssh <session-id>@uptermd.upterm.dev            # then, on the runner:
-open -a FreeMilk
-screencapture -x /tmp/s.jpg
-security find-generic-password -s com.neelmakhecha.milq.auth -w
-security find-generic-password -s com.neelmakhecha.milq.refreshToken -w
-```
+Two run modes:
+
+- `remote-shell.yml` — interacts only through issue #1 comments, so it needs no
+  SSH key. `rc.sh '<command>'` sends a command; the output comes back as a comment.
+- `google-login.yml` — installs the app, runs the sign-in, then reports what the
+  keychain holds.
+
+Note `macos-latest` did not get a runner assigned on this account; `macos-26` did.
+Free-plan macOS minutes are 200/month, and a single 5-hour session blows through
+them, so keep sessions short.
 
 ## Two things to keep in mind
 
