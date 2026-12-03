@@ -1,0 +1,75 @@
+name: google-login
+# Runs the Google sign-in for FreeMilk inside the macOS runner.
+#
+# Credentials come from repository secrets, which GitHub injects as env vars
+# and masks in logs. They never appear on argv, so harness/remote_shell.py's
+# "$ <cmd>" echo cannot leak them the way upstream's did.
+on:
+  workflow_dispatch:
+    inputs:
+      authorize_url:
+        description: "Google OAuth authorize URL from the app's sign-in handoff"
+        required: true
+      keepalive_minutes:
+        description: "Keep the runner up after the attempt"
+        required: false
+        default: "10"
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  MILQ_EMAIL: ${{ secrets.MILQ_EMAIL }}
+  MILQ_PASSWORD: ${{ secrets.MILQ_PASSWORD }}
+
+jobs:
+  login:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: runner facts
+        run: |
+          sw_vers
+          arch
+
+      - name: install app
+        run: |
+          set -euxo pipefail
+          curl -fsSL -o /tmp/FreeMilk.dmg https://updates.freemilk.ai/FreeMilk.dmg
+          hdiutil attach -nobrowse -quiet /tmp/FreeMilk.dmg
+          APP=$(find /Volumes -maxdepth 2 -name '*.app' -type d | head -1)
+          cp -R "$APP" /Applications/
+          xattr -dr com.apple.quarantine "/Applications/$(basename "$APP")" || true
+          echo READY
+
+      - name: install playwright
+        run: |
+          python3 -m pip install --quiet --break-system-packages playwright
+          python3 -m playwright install chromium
+
+      - name: sign in
+        env:
+          AUTHORIZE_URL: ${{ inputs.authorize_url }}
+        run: |
+          # Credentials are already in the environment via the secrets above.
+          # Do not echo them, and do not pass them as arguments.
+          python3 -u harness/pwlogin.py "$AUTHORIZE_URL" 2>&1 | tail -40
+
+      - name: keychain check
+        if: always()
+        run: |
+          for s in com.neelmakhecha.milq.auth \
+                   com.neelmakhecha.milq.accessToken \
+                   com.neelmakhecha.milq.refreshToken; do
+            printf '== %s: ' "$s"
+            security find-generic-password -s "$s" -w 2>&1 | head -c 40
+            echo
+          done
+
+      - name: keep alive
+        if: always()
+        run: sleep $(( ${{ inputs.keepalive_minutes }} * 60 ))
