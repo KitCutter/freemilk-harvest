@@ -36,7 +36,28 @@ def main():
         return 2
 
     sh("open -a FreeMilk")
-    time.sleep(15)
+    time.sleep(5)
+
+    # `open` returns long before the app is registered with the window
+    # server; addressing it by name too early fails with -1728.
+    started = False
+    for _ in range(30):
+        r = sh("pgrep -f 'FreeMilk.app/Contents/MacOS/FreeMilk'")
+        if r.stdout.strip():
+            started = True
+            break
+        time.sleep(1)
+    if not started:
+        print("ERROR FreeMilk process never started")
+        return 2
+
+    for _ in range(20):
+        r = sh('osascript -e \'tell application "System Events" to '
+               'return (count of windows of process "FreeMilk")\'')
+        if r.stdout.strip() not in ("", "0"):
+            break
+        time.sleep(1)
+        sh("open -a FreeMilk")
     sh('osascript -e \'tell application "FreeMilk" to activate\'')
     time.sleep(3)
 
@@ -59,10 +80,12 @@ def main():
         return 2
 
     wx, wy, ww, wh = nums[0], nums[1], nums[2], nums[3]
-    # Google button is the lower of the two sign-in buttons. Measured from
-    # screenshots: it spans y 0.72-0.78 of the window, centred horizontally.
+    # The Google button is the second of the two sign-in buttons. Measured on
+    # a 420x600 window at (0,31): the pair spans y 591-715 in a 1400px-wide
+    # screenshot of a 1024x768 screen, so the Google centre lands at ~0.79 of
+    # the window height. Use the measured fraction, not a guess.
     click_x = wx + ww // 2
-    click_y = wy + int(wh * 0.752)
+    click_y = wy + int(wh * 0.788)
     print("CLICK", click_x, click_y)
 
     sh("pkill -x Safari || true")
