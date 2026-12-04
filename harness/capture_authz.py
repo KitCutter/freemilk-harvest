@@ -127,6 +127,7 @@ def main():
     if not url:
         q2 = ("select url from history_items where url like "
               "'%accounts.google.com%' order by id desc limit 1;")
+        tmp = os.path.join(tempfile.gettempdir(), "hist.db")
         out = sh('sqlite3 %s "%s"' % (tmp, q2))
         url = out.stdout.strip()
     if not url:
