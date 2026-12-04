@@ -35,19 +35,25 @@ def main():
         print("ERROR app not installed")
         return 2
 
-    sh("open -a FreeMilk")
+    # `open -a NAME` resolves through LaunchServices, which does not know about
+    # an app that was just copied into /Applications. Address it by path.
+    r = sh("open /Applications/FreeMilk.app")
+    print("OPEN rc=%s out=%r err=%r" % (r.returncode, r.stdout.strip(),
+                                        r.stderr.strip()[:200]))
     time.sleep(5)
 
     # `open` returns long before the app is registered with the window
     # server; addressing it by name too early fails with -1728.
     started = False
-    for _ in range(30):
-        r = sh("pgrep -f 'FreeMilk.app/Contents/MacOS/FreeMilk'")
+    for i in range(30):
+        r = sh("pgrep -fl FreeMilk")
         if r.stdout.strip():
+            print("PGREP", r.stdout.strip()[:200])
             started = True
             break
         time.sleep(1)
     if not started:
+        print("APPS", sh("ls -d /Applications/*.app").stdout.strip().replace("\n", " "))
         print("ERROR FreeMilk process never started")
         return 2
 
@@ -57,7 +63,7 @@ def main():
         if r.stdout.strip() not in ("", "0"):
             break
         time.sleep(1)
-        sh("open -a FreeMilk")
+        sh("open /Applications/FreeMilk.app")
     sh('osascript -e \'tell application "FreeMilk" to activate\'')
     time.sleep(3)
 
