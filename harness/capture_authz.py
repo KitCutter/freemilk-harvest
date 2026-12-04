@@ -90,10 +90,20 @@ def main():
     # measured from a screenshot of a 420x600 window at (0,31), where the
     # Google centre sat at y=504 -> (504-31)/600 = 0.788.
     fracs = (0.788, 0.735, 0.84, 0.70, 0.86)
+
+    # Safari only creates History.db after it has run once. Warm it up so the
+    # db exists before we depend on reading it.
+    sh("open -a Safari about:blank")
+    time.sleep(6)
     dbs = glob.glob(os.path.expanduser("~/Library/Safari/History.db"))
+    if not dbs:
+        sh('osascript -e \'tell application "Safari" to make new document\'')
+        time.sleep(5)
+        dbs = glob.glob(os.path.expanduser("~/Library/Safari/History.db"))
     if not dbs:
         print("ERROR no Safari history db")
         return 2
+    print("SAFARI_DB", dbs[0])
 
     url = ""
     for attempt, frac in enumerate(fracs, 1):
