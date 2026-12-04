@@ -70,16 +70,28 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -o pipefail
-          python3 -u harness/pwlogin.py "$AUTHORIZE_URL" 2>&1 \
-            | tee /tmp/signin.log | tail -60
-          rc=${PIPESTATUS[0]}
+          : > /tmp/signin.log
+          python3 -u harness/pwlogin.py "$AUTHORIZE_URL" >> /tmp/signin.log 2>&1 &
+          pid=$!
+          # Relay the 2FA number the moment it appears: the phone prompt has a
+          # short life and the person waiting has no other way to see it.
+          posted=""
+          while kill -0 "$pid" 2>/dev/null; do
+            code=$(grep -oE 'ANNOUNCED_2FA code=[0-9]+' /tmp/signin.log \
+                   | tail -1 | grep -oE '[0-9]+$' || true)
+            if [ -n "$code" ] && [ "$code" != "$posted" ]; then
+              echo "relaying 2FA code $code"
+              gh issue comment 1 -R "$REPO" \
+                --body "2FA code: $code -- tap Yes in Gmail on the iPhone, then enter this number" \
+                || echo "comment failed"
+              posted="$code"
+            fi
+            sleep 3
+          done
+          wait "$pid" || rc=$?
+          rc=${rc:-0}
+          tail -60 /tmp/signin.log
           echo "signin rc=$rc"
-          code=$(grep -oE 'ANNOUNCED_2FA code=[0-9]+' /tmp/signin.log \
-                 | tail -1 | grep -oE '[0-9]+$')
-          if [ -n "$code" ]; then
-            msg="2FA code: $code -- tap Yes in Gmail on the iPhone, then enter this number"
-            gh issue comment 1 -R "$REPO" --body "$msg" || true
-          fi
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit $rc
 
