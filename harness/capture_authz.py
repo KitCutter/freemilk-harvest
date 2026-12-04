@@ -86,37 +86,45 @@ def main():
         return 2
 
     wx, wy, ww, wh = nums[0], nums[1], nums[2], nums[3]
-    # The Google button is the second of the two sign-in buttons. Measured on
-    # a 420x600 window at (0,31): the pair spans y 591-715 in a 1400px-wide
-    # screenshot of a 1024x768 screen, so the Google centre lands at ~0.79 of
-    # the window height. Use the measured fraction, not a guess.
-    click_x = wx + ww // 2
-    click_y = wy + int(wh * 0.788)
-    print("CLICK", click_x, click_y)
-
-    sh("pkill -x Safari || true")
-    time.sleep(2)
-    sh("cliclick c:%d,%d" % (click_x, click_y))
-    time.sleep(14)
-
+    # Two sign-in buttons stacked at the bottom of the window. The fraction was
+    # measured from a screenshot of a 420x600 window at (0,31), where the
+    # Google centre sat at y=504 -> (504-31)/600 = 0.788.
+    fracs = (0.788, 0.735, 0.84, 0.70, 0.86)
     dbs = glob.glob(os.path.expanduser("~/Library/Safari/History.db"))
     if not dbs:
         print("ERROR no Safari history db")
         return 2
 
-    # Safari keeps the db locked while running; copy before reading.
-    tmp = os.path.join(tempfile.gettempdir(), "hist.db")
-    for suffix in ("", "-wal", "-shm"):
-        src = dbs[0] + suffix
-        if os.path.exists(src):
-            shutil_copy(src, tmp + suffix)
+    url = ""
+    for attempt, frac in enumerate(fracs, 1):
+        click_x = wx + ww // 2
+        click_y = wy + int(wh * frac)
+        print("CLICK try=%d at=%d,%d" % (attempt, click_x, click_y))
 
-    q = ("select url from history_items where url like '%oauth2/v2/auth%' "
-         "order by id desc limit 1;")
-    out = sh('sqlite3 %s "%s"' % (tmp, q))
-    url = out.stdout.strip()
+        sh("pkill -x Safari || true")
+        time.sleep(2)
+        sh("cliclick c:%d,%d" % (click_x, click_y))
+        time.sleep(14)
+
+        # Safari keeps the db locked while running; copy before reading.
+        tmp = os.path.join(tempfile.gettempdir(), "hist.db")
+        for suffix in ("", "-wal", "-shm"):
+            src = dbs[0] + suffix
+            if os.path.exists(src):
+                shutil_copy(src, tmp + suffix)
+
+        q = ("select url from history_items where url like "
+             "'%oauth2/v2/auth%' order by id desc limit 1;")
+        out = sh('sqlite3 %s "%s"' % (tmp, q))
+        url = out.stdout.strip()
+        if url:
+            print("HIT frac=%s attempt=%d" % (frac, attempt))
+            break
+        # nothing yet: bring the app forward again before the next try
+        sh('osascript -e \'tell application "FreeMilk" to activate\'')
+        time.sleep(2)
+
     if not url:
-        # fall back to any google signin url
         q2 = ("select url from history_items where url like "
               "'%accounts.google.com%' order by id desc limit 1;")
         out = sh('sqlite3 %s "%s"' % (tmp, q2))
