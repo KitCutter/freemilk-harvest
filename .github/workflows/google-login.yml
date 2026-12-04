@@ -1,22 +1,20 @@
 name: google-login
-# Runs the Google sign-in for FreeMilk inside the macOS runner.
+# One job: capture the OAuth authorize URL from the running app, drive Google
+# sign-in with Playwright, hand the callback back to the app, then read what
+# the keychain holds.
 #
-# Credentials come from repository secrets, which GitHub injects as env vars
-# and masks in logs. They never appear on argv, so harness/remote_shell.py's
-# "$ <cmd>" echo cannot leak them the way upstream's did.
+# Credentials come from repository secrets, injected as env vars. They are
+# never placed on argv, so nothing echoes them into a log or the issue thread.
 on:
   workflow_dispatch:
     inputs:
-      authorize_url:
-        description: "Google OAuth authorize URL from the app's sign-in handoff"
-        required: true
-      keepalive_minutes:
-        description: "Keep the runner up after the attempt"
+      headless:
+        description: "Run Chromium headless (0 = visible window)"
         required: false
-        default: "10"
+        default: "1"
 
 permissions:
-  contents: write
+  contents: read
   issues: write
 
 env:
@@ -27,16 +25,14 @@ env:
 jobs:
   login:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - name: runner facts
-        run: |
-          sw_vers
-          arch
+        run: sw_vers && arch
 
-      - name: install app
+      - name: install app and tools
         run: |
           set -euxo pipefail
           curl -fsSL -o /tmp/FreeMilk.dmg https://updates.freemilk.ai/FreeMilk.dmg
@@ -44,20 +40,34 @@ jobs:
           APP=$(find /Volumes -maxdepth 2 -name '*.app' -type d | head -1)
           cp -R "$APP" /Applications/
           xattr -dr com.apple.quarantine "/Applications/$(basename "$APP")" || true
-          echo READY
-
-      - name: install playwright
-        run: |
+          brew install cliclick >/tmp/brew.log 2>&1 || true
           python3 -m pip install --quiet --break-system-packages playwright
           python3 -m playwright install chromium
+          echo READY
+
+      - name: check secrets present
+        run: |
+          if [ -z "${MILQ_EMAIL:-}" ] || [ -z "${MILQ_PASSWORD:-}" ]; then
+            echo "MILQ_EMAIL / MILQ_PASSWORD secrets are not set" >&2
+            exit 1
+          fi
+          echo "email set (${#MILQ_EMAIL} chars), password set (${#MILQ_PASSWORD} chars)"
+
+      - name: capture authorize url
+        id: authz
+        run: |
+          python3 -u harness/capture_authz.py | tee /tmp/authz.log
+          URL=$(grep -m1 '^AUTHZ=' /tmp/authz.log | cut -c7-)
+          if [ -z "$URL" ]; then echo "no authorize url" >&2; exit 1; fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "captured ${#URL} chars"
 
       - name: sign in
         env:
-          AUTHORIZE_URL: ${{ inputs.authorize_url }}
+          AUTHORIZE_URL: ${{ steps.authz.outputs.url }}
+          HEADLESS: ${{ inputs.headless }}
         run: |
-          # Credentials are already in the environment via the secrets above.
-          # Do not echo them, and do not pass them as arguments.
-          python3 -u harness/pwlogin.py "$AUTHORIZE_URL" 2>&1 | tail -40
+          python3 -u harness/pwlogin.py "$AUTHORIZE_URL" 2>&1 | tail -50
 
       - name: keychain check
         if: always()
@@ -66,10 +76,10 @@ jobs:
                    com.neelmakhecha.milq.accessToken \
                    com.neelmakhecha.milq.refreshToken; do
             printf '== %s: ' "$s"
-            security find-generic-password -s "$s" -w 2>&1 | head -c 40
+            security find-generic-password -s "$s" -w 2>&1 | head -c 50
             echo
           done
 
-      - name: keep alive
+      - name: screenshot
         if: always()
-        run: sleep $(( ${{ inputs.keepalive_minutes }} * 60 ))
+        run: screencapture -x /tmp/final.png || true
