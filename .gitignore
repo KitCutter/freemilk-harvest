@@ -11,3 +11,6 @@ shots/
 *.jpg
 __pycache__/
 .git-credentials
+
+# local helper, holds no secret itself but no need to publish
+set-secrets.ps1
