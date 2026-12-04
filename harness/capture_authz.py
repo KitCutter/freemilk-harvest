@@ -113,8 +113,15 @@ def main():
 
         sh("pkill -x Safari || true")
         time.sleep(2)
+        # Safari may have been brought to the front while warming History.db,
+        # and cliclick types at absolute coordinates -- whatever window is
+        # frontmost receives the click. Re-assert the app every time.
+        sh('osascript -e \'tell application "FreeMilk" to activate\'')
+        time.sleep(2)
+        sh("screencapture -x /tmp/pre-%d.png" % attempt)
         sh("cliclick c:%d,%d" % (click_x, click_y))
         time.sleep(14)
+        sh("screencapture -x /tmp/post-%d.png" % attempt)
 
         # Safari keeps the db locked while running; copy before reading.
         tmp = os.path.join(tempfile.gettempdir(), "hist.db")

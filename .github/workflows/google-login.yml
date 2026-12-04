@@ -122,7 +122,11 @@ jobs:
           name: login-shots
           path: |
             /tmp/pw*.png
+            /tmp/pre-*.png
+            /tmp/post-*.png
+            /tmp/final.png
             /tmp/signin.log
+            /tmp/authz.log
           if-no-files-found: ignore
 
       - name: screenshot
