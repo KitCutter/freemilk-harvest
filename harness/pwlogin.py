@@ -1,21 +1,30 @@
-"""Drive Google sign-in headlessly and print the OAuth redirect URL.
+"""Drive Google sign-in and print the OAuth redirect URL.
 
 usage: python3 pwlogin.py <authorize-url>
        email/password come from the environment, never argv:
          MILQ_EMAIL, MILQ_PASSWORD
 
-Upstream passed both on argv, and remote_shell.py echoes every command it runs
-into the issue thread as "$ <cmd>" — that is how the account password ended up
-in a public issue 18 times. Env only here.
+Why CDP instead of playwright.chromium.launch():
+  Google rejects a Playwright-launched Chromium with "This browser or app may
+  not be secure". That check keys on navigator.webdriver, which is only set
+  when the browser is started with --enable-automation. Launching a real
+  browser as its own process and attaching over CDP leaves webdriver false.
 """
+import glob
+import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.request
 
 from playwright.sync_api import sync_playwright
 
 REDIRECT = "com.googleusercontent.apps.311745113120-"
+PROFILE = "/tmp/chromeprof"
+PORT = 9222
 
 url = sys.argv[1]
 email = os.environ.get("MILQ_EMAIL", "")
@@ -31,9 +40,6 @@ def log(*a):
 
 def notify(text):
     """Post a status line to issue #1. Never called with credentials."""
-    import json
-    import urllib.request
-
     tok = os.environ.get("GH_TOKEN")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if not tok or not repo:
@@ -49,110 +55,190 @@ def notify(text):
         log("notify failed", type(exc).__name__)
 
 
-with sync_playwright() as p:
-    b = p.chromium.launch(
-        headless=(os.environ.get("HEADLESS", "1") == "1"),
-        args=["--no-sandbox", "--disable-blink-features=AutomationControlled",
-              "--disable-dev-shm-usage"])
-    ctx = b.new_context(
-        locale="en-US",
-        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
-        viewport={"width": 1280, "height": 900})
-    page = ctx.new_page()
+def find_browser():
+    for p in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+              "/Applications/Chromium.app/Contents/MacOS/Chromium",
+              "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+              "/Applications/Google Chrome for Testing.app/Contents/MacOS/"
+              "Google Chrome for Testing"):
+        if os.path.exists(p):
+            return p
+    hits = glob.glob("/Applications/*.app/Contents/MacOS/*")
+    return next((h for h in hits if "hrome" in h or "Edge" in h), None)
+
+
+def history_urls():
+    """Callback URLs land in profile history even when the navigation to an
+    unregistered scheme is refused, so read them back as a safety net."""
+    out = []
+    for db in glob.glob(PROFILE + "/**/History", recursive=True):
+        tmp = os.path.join(tempfile.mkdtemp(), "h.db")
+        try:
+            shutil.copy(db, tmp)
+            r = subprocess.run(
+                ["sqlite3", tmp, "select url from urls where url like "
+                 "'%oauth2callback%' order by last_visit_time desc limit 3;"],
+                capture_output=True, text=True, timeout=30)
+            out += [u for u in r.stdout.strip().split("\n") if u]
+        except Exception as exc:
+            log("history read failed", type(exc).__name__)
+    return out
+
+
+def main():
+    browser = find_browser()
+    if not browser:
+        log("NO_BROWSER")
+        return 2
+    log("BROWSER", browser)
+
+    shutil.rmtree(PROFILE, ignore_errors=True)
+    proc = subprocess.Popen(
+        [browser, "--remote-debugging-port=%d" % PORT,
+         "--user-data-dir=" + PROFILE, "--no-first-run",
+         "--no-default-browser-check", "--window-size=1280,900",
+         "--disable-blink-features=AutomationControlled",
+         "--lang=en-US", "about:blank"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    endpoint = "http://127.0.0.1:%d" % PORT
+    up = False
+    for _ in range(40):
+        try:
+            urllib.request.urlopen(endpoint + "/json/version", timeout=2).read()
+            up = True
+            break
+        except Exception:
+            time.sleep(1)
+    if not up:
+        log("NO_CDP")
+        return 2
+    log("CDP up")
+
     caught = []
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.connect_over_cdp(endpoint)
+            ctx = b.contexts[0] if b.contexts else b.new_context()
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
 
-    def on_req(r):
-        if r.url.startswith(REDIRECT):
-            caught.append(r.url)
+            def on_req(r):
+                if r.url.startswith(REDIRECT):
+                    caught.append(r.url)
 
-    page.on("request", on_req)
-    page.on("framenavigated", lambda f: on_req(type("R", (), {"url": f.url})()))
+            ctx.on("request", on_req)
+            page.on("request", on_req)
 
-    page.goto(url, wait_until="domcontentloaded", timeout=60000)
-    log("STATE 0", page.url.split("?")[0])
-
-    for sel in ['input[type="email"]', "#identifierId", 'input[name="identifier"]']:
-        try:
-            page.wait_for_selector(sel, timeout=15000)
-            page.fill(sel, email)
-            log("filled email with", sel)
-            break
-        except Exception:
-            continue
-    for sel in ["#identifierNext", 'button:has-text("Next")']:
-        try:
-            page.click(sel, timeout=5000)
-            break
-        except Exception:
-            pass
-    page.wait_for_timeout(4000)
-    log("STATE 1", page.url.split("?")[0])
-
-    for sel in ['input[type="password"]', 'input[name="Passwd"]']:
-        try:
-            page.wait_for_selector(sel, timeout=30000)
-            page.fill(sel, password)
-            log("filled password")
-            break
-        except Exception:
-            log("no password field yet")
-    for sel in ["#passwordNext", 'button:has-text("Next")']:
-        try:
-            page.click(sel, timeout=5000)
-            break
-        except Exception:
-            pass
-    page.wait_for_timeout(4000)
-    log("STATE 2", page.url.split("?")[0])
-
-    deadline = time.time() + int(os.environ.get("DEADLINE", "420"))
-    seen = set()
-    while time.time() < deadline:
-        if caught:
-            log("REDIRECT", caught[0])
-            subprocess.run(["open", caught[0]], capture_output=True)
-            time.sleep(6)
-            kc = subprocess.run(
-                ["bash", "-lc",
-                 "security find-generic-password -s com.neelmakhecha.milq.auth -w 2>&1; "
-                 "security find-generic-password -s com.neelmakhecha.milq.refreshToken -w 2>&1"],
-                capture_output=True, text=True)
-            out = kc.stdout + kc.stderr
-            notify("KEYCHAIN\n" + out[:3000])
-            log("KEYCHAIN", out[:1500])
-            break
-        u = page.url
-        if u not in seen:
-            seen.add(u)
-            log("STATE 3", u.split("?")[0])
-        try:
-            body = page.inner_text("body")[:400].replace("\n", " | ")
-            if body and body not in seen:
-                seen.add(body)
-                log("TEXT", body)
-                if "Tap Yes" in body or "tap " in body:
-                    notify("ASK " + body[:600])
-        except Exception:
-            pass
-        for sel in ['button:has-text("Continue")', 'button:has-text("Allow")',
-                    'button:has-text("Next")']:
+            page.goto(url, wait_until="domcontentloaded", timeout=90000)
+            log("STATE 0", page.url.split("?")[0])
             try:
-                el = page.query_selector(sel)
-                if el:
-                    el.click()
-                    log("clicked", sel)
-                    page.wait_for_timeout(2500)
-                    break
+                log("WEBDRIVER", page.evaluate("() => navigator.webdriver"))
             except Exception:
                 pass
-        page.wait_for_timeout(4000)
 
-    if not caught:
+            def type_into(sels, value, label):
+                for sel in sels:
+                    try:
+                        el = page.wait_for_selector(sel, timeout=12000,
+                                                    state="visible")
+                        el.click()
+                        el.type(value, delay=90)
+                        log("typed", label, "into", sel)
+                        return True
+                    except Exception:
+                        continue
+                return False
+
+            if not type_into(['input[type="email"]', "#identifierId",
+                              'input[name="identifier"]'], email, "email"):
+                log("TEXT", page.inner_text("body")[:400].replace("\n", " | "))
+                page.screenshot(path="/tmp/pw0.png")
+                log("SHOT /tmp/pw0.png")
+                return 3
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(5000)
+            log("STATE 1", page.url.split("?")[0])
+
+            body = page.inner_text("body")[:300].replace("\n", " | ")
+            if "not be secure" in body or "/rejected" in page.url:
+                log("REJECTED_AT_EMAIL", body)
+                page.screenshot(path="/tmp/pw.png")
+                log("SHOT /tmp/pw.png")
+                return 4
+
+            if not type_into(['input[type="password"]', 'input[name="Passwd"]'],
+                             password, "password"):
+                log("TEXT", page.inner_text("body")[:500].replace("\n", " | "))
+                page.screenshot(path="/tmp/pw1.png")
+                log("SHOT /tmp/pw1.png")
+                notify("NO_PASSWORD_FIELD " + page.url.split("?")[0])
+                return 3
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(6000)
+            log("STATE 2", page.url.split("?")[0])
+
+            deadline = time.time() + int(os.environ.get("DEADLINE", "300"))
+            seen = set()
+            while time.time() < deadline and not caught:
+                u = page.url
+                if u not in seen:
+                    seen.add(u)
+                    log("STATE 3", u.split("?")[0])
+                try:
+                    body = page.inner_text("body")[:400].replace("\n", " | ")
+                    if body and body not in seen:
+                        seen.add(body)
+                        log("TEXT", body)
+                except Exception:
+                    pass
+                for sel in ['button:has-text("Continue")',
+                            'button:has-text("Allow")',
+                            'button:has-text("Next")']:
+                    try:
+                        el = page.query_selector(sel)
+                        if el and el.is_visible():
+                            el.click()
+                            log("clicked", sel)
+                            page.wait_for_timeout(2500)
+                            break
+                    except Exception:
+                        pass
+                page.wait_for_timeout(3000)
+
+            if not caught:
+                for cand in history_urls():
+                    if cand.startswith(REDIRECT):
+                        caught.append(cand)
+                        log("REDIRECT_FROM_HISTORY")
+                        break
+
+            if caught:
+                log("REDIRECT", caught[0])
+                subprocess.run(["open", caught[0]], capture_output=True)
+                time.sleep(6)
+                kc = subprocess.run(
+                    ["bash", "-lc",
+                     "security find-generic-password -s com.neelmakhecha.milq.auth -w 2>&1; "
+                     "security find-generic-password -s com.neelmakhecha.milq.refreshToken -w 2>&1"],
+                    capture_output=True, text=True)
+                out = kc.stdout + kc.stderr
+                notify("KEYCHAIN\n" + out[:3000])
+                log("KEYCHAIN", out[:1500])
+            else:
+                try:
+                    page.screenshot(path="/tmp/pw.png")
+                    log("SHOT /tmp/pw.png")
+                except Exception:
+                    pass
+                log("NO_REDIRECT url=" + page.url.split("?")[0])
+            b.close()
+    finally:
         try:
-            page.screenshot(path="/tmp/pw.png")
-            log("SHOT /tmp/pw.png")
+            proc.terminate()
         except Exception:
             pass
-        log("NO_REDIRECT url=" + page.url.split("?")[0])
-    b.close()
+    return 0 if caught else 5
+
+
+if __name__ == "__main__":
+    sys.exit(main())

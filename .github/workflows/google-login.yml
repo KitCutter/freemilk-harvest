@@ -63,22 +63,41 @@ jobs:
           echo "captured ${#URL} chars"
 
       - name: sign in
+        id: signin
         env:
           AUTHORIZE_URL: ${{ steps.authz.outputs.url }}
           HEADLESS: ${{ inputs.headless }}
         run: |
-          python3 -u harness/pwlogin.py "$AUTHORIZE_URL" 2>&1 | tail -50
+          set -o pipefail
+          python3 -u harness/pwlogin.py "$AUTHORIZE_URL" 2>&1 | tee /tmp/signin.log | tail -60
+          rc=${PIPESTATUS[0]}
+          echo "signin rc=$rc"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit $rc
 
       - name: keychain check
         if: always()
         run: |
+          found=0
           for s in com.neelmakhecha.milq.auth \
                    com.neelmakhecha.milq.accessToken \
                    com.neelmakhecha.milq.refreshToken; do
             printf '== %s: ' "$s"
-            security find-generic-password -s "$s" -w 2>&1 | head -c 50
-            echo
+            v=$(security find-generic-password -s "$s" -w 2>&1 | head -c 40)
+            [ -n "$v" ] && found=$((found+1))
+            printf '%s\n' "$v"
           done
+          echo "items_present=$found"
+
+      - name: upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: login-shots
+          path: |
+            /tmp/pw*.png
+            /tmp/signin.log
+          if-no-files-found: ignore
 
       - name: screenshot
         if: always()
