@@ -55,6 +55,19 @@ def notify(text):
         log("notify failed", type(exc).__name__)
 
 
+def extract_code(body):
+    """Pull the two-digit confirmation number out of the 2FA prompt."""
+    import re
+
+    for pat in (r"tap\s+(\d{1,2})\s+on\s+your\s+phone",
+                r"\btap\s+(\d{1,2})\b",
+                r"(?<!\d)(\d{2})(?!\d)"):
+        m = re.search(pat, body, re.I)
+        if m:
+            return m.group(1)
+    return None
+
+
 def find_browser():
     for p in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
               "/Applications/Chromium.app/Contents/MacOS/Chromium",
@@ -177,18 +190,37 @@ def main():
             page.wait_for_timeout(6000)
             log("STATE 2", page.url.split("?")[0])
 
-            deadline = time.time() + int(os.environ.get("DEADLINE", "300"))
+            deadline = time.time() + int(os.environ.get("DEADLINE", "840"))
             seen = set()
+            announced = False
+            polls = 0
             while time.time() < deadline and not caught:
                 u = page.url
                 if u not in seen:
                     seen.add(u)
                     log("STATE 3", u.split("?")[0])
                 try:
-                    body = page.inner_text("body")[:400].replace("\n", " | ")
+                    body = page.inner_text("body")[:500].replace("\n", " | ")
                     if body and body not in seen:
                         seen.add(body)
                         log("TEXT", body)
+                    if not announced and ("Verify it" in body or "challenge/dp"
+                                          in u or "tap " in body):
+                        code = extract_code(body)
+                        msg = ["2FA_REQUIRED"]
+                        if code:
+                            msg.append("code=" + code)
+                        msg.append("phone_step_at=" + time.strftime("%H:%M:%SZ",
+                                                                    time.gmtime()))
+                        msg.append(body[:600])
+                        notify("\n".join(msg))
+                        log("ANNOUNCED_2FA code=%s" % code)
+                        announced = True
+                    if announced:
+                        polls += 1
+                        if polls % 10 == 0:
+                            notify("still waiting for 2FA approval "
+                                   "(%d s elapsed)" % (polls * 3))
                 except Exception:
                     pass
                 for sel in ['button:has-text("Continue")',

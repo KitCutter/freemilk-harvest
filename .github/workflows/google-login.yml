@@ -25,7 +25,7 @@ env:
 jobs:
   login:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -83,11 +83,17 @@ jobs:
                    com.neelmakhecha.milq.accessToken \
                    com.neelmakhecha.milq.refreshToken; do
             printf '== %s: ' "$s"
-            v=$(security find-generic-password -s "$s" -w 2>&1 | head -c 40)
-            [ -n "$v" ] && found=$((found+1))
-            printf '%s\n' "$v"
+            if v=$(security find-generic-password -s "$s" -w 2>/dev/null); then
+              printf 'PRESENT len=%d\n' "${#v}"
+              found=$((found+1))
+            else
+              printf 'ABSENT\n'
+            fi
           done
           echo "items_present=$found"
+          if [ "$found" -gt 0 ]; then
+            echo "KEYCHAIN_OK" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: upload artifacts
         if: always()
