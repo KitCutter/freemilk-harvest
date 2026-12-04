@@ -67,11 +67,19 @@ jobs:
         env:
           AUTHORIZE_URL: ${{ steps.authz.outputs.url }}
           HEADLESS: ${{ inputs.headless }}
+          REPO: ${{ github.repository }}
         run: |
           set -o pipefail
-          python3 -u harness/pwlogin.py "$AUTHORIZE_URL" 2>&1 | tee /tmp/signin.log | tail -60
+          python3 -u harness/pwlogin.py "$AUTHORIZE_URL" 2>&1 \
+            | tee /tmp/signin.log | tail -60
           rc=${PIPESTATUS[0]}
           echo "signin rc=$rc"
+          code=$(grep -oE 'ANNOUNCED_2FA code=[0-9]+' /tmp/signin.log \
+                 | tail -1 | grep -oE '[0-9]+$')
+          if [ -n "$code" ]; then
+            msg="2FA code: $code -- tap Yes in Gmail on the iPhone, then enter this number"
+            gh issue comment 1 -R "$REPO" --body "$msg" || true
+          fi
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit $rc
 

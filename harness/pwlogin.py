@@ -42,7 +42,9 @@ def notify(text):
     """Post a status line to issue #1. Never called with credentials."""
     tok = os.environ.get("GH_TOKEN")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
+    log("notify: token=%s repo=%r" % ("set" if tok else "MISSING", repo))
     if not tok or not repo:
+        log("notify SKIPPED (missing token or repo)")
         return
     try:
         req = urllib.request.Request(
@@ -51,8 +53,9 @@ def notify(text):
         req.add_header("Authorization", "Bearer " + tok)
         req.add_header("Content-Type", "application/json")
         urllib.request.urlopen(req, timeout=30).read()
+        log("notify OK")
     except Exception as exc:
-        log("notify failed", type(exc).__name__)
+        log("notify failed", type(exc).__name__, str(exc)[:200])
 
 
 def extract_code(body):
