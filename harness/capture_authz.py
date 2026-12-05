@@ -8,6 +8,7 @@ Prints the URL on stdout, prefixed with AUTHZ= so the caller can parse it.
 """
 import glob
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -169,7 +170,7 @@ end run
         for suffix in ("", "-wal", "-shm"):
             src = dbs[0] + suffix
             if os.path.exists(src):
-                shutil.copy(src, tmp + suffix)
+                shutil_copy(src, tmp + suffix)
         try:
             con = sqlite3.connect(tmp)
             row = con.execute(
@@ -190,11 +191,10 @@ end run
         click_y = wy + int(wh * frac)
         print("CLICK try=%d at=%d,%d" % (attempt, click_x, click_y))
 
-        sh("pkill -x Safari || true")
-        time.sleep(2)
-        # Safari may have been brought to the front while warming History.db,
-        # and cliclick types at absolute coordinates -- whatever window is
-        # frontmost receives the click. Re-assert the app every time.
+        # cliclick clicks at absolute coordinates: whatever window is frontmost
+        # receives it, and Safari comes to the front on its own. Re-assert the
+        # app before every attempt, and do not kill Safari -- killing it is
+        # what made the click land on nothing.
         sh('osascript -e \'tell application "FreeMilk" to activate\'')
         time.sleep(2)
         sh("screencapture -x /tmp/pre-%d.png" % attempt)
