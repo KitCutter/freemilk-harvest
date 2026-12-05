@@ -228,7 +228,14 @@ def main():
                     pass
                 for sel in ['button:has-text("Continue")',
                             'button:has-text("Allow")',
-                            'button:has-text("Next")']:
+                            'button:has-text("Next")',
+                            'button:has-text("次へ")',
+                            'button:has-text("許可")',
+                            'button:has-text("続行")',
+                            'button:has-text("同意")',
+                            'button:has-text("確認")',
+                            '#submit_approve_access',
+                            'form button[type="submit"]']:
                     try:
                         el = page.query_selector(sel)
                         if el and el.is_visible():
