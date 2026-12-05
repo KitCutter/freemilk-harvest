@@ -106,7 +106,86 @@ def main():
     print("SAFARI_DB", dbs[0])
 
     url = ""
+
+    # Coordinate clicking on a Catalyst window is fragile: the layout shifts
+    # between builds and a miss is silent. The Accessibility tree is stable,
+    # and System Events already has permission (window geometry works), so
+    # press the button by name instead and fall back to coordinates only if
+    # the tree yields nothing.
+    ax_script = r'''
+on run
+  tell application "System Events"
+    tell process "FreeMilk"
+      set out to ""
+      try
+        repeat with e in (entire contents of window 1)
+          try
+            set r to (role of e) as string
+            if r is "AXButton" then
+              set nm to ""
+              try
+                set nm to (name of e) as string
+              end try
+              if nm is "" then try
+                set nm to (value of attribute "AXDescription" of e) as string
+              end try
+              set out to out & "[" & nm & "]" & linefeed
+            end if
+          end try
+        end repeat
+      end try
+      log out
+      repeat with e in (entire contents of window 1)
+        try
+          if (role of e) as string is "AXButton" then
+            set nm to ""
+            try
+              set nm to (name of e) as string
+            end try
+            set low to do shell script "echo " & quoted form of nm & " | tr A-Z a-z"
+            if low contains "google" or low contains "sign" or low contains "continue" or low contains "log" then
+              perform action "AXPress" of e
+              return "PRESSED " & nm
+            end if
+          end if
+        end try
+      end repeat
+    end tell
+  end tell
+  return "NO_MATCH"
+end run
+'''
+    with open("/tmp/axpress.applescript", "w") as fh:
+        fh.write(ax_script)
+
+    ax = sh('osascript /tmp/axpress.applescript')
+    print("AX_OUT", ax.stdout.strip().replace("\n", " | ")[:600])
+    print("AX_ERR", ax.stderr.strip().replace("\n", " | ")[:300])
+
+    if ax.stdout.strip().startswith("PRESSED"):
+        time.sleep(14)
+        sh("screencapture -x /tmp/pre-ax.png")
+        tmp = os.path.join(tempfile.gettempdir(), "hist.db")
+        for suffix in ("", "-wal", "-shm"):
+            src = dbs[0] + suffix
+            if os.path.exists(src):
+                shutil.copy(src, tmp + suffix)
+        try:
+            con = sqlite3.connect(tmp)
+            row = con.execute(
+                "SELECT url FROM history_items WHERE url LIKE ? "
+                "ORDER BY id DESC LIMIT 1",
+                ("%accounts.google.com%client_id=%",)).fetchone()
+            con.close()
+            if row and row[0]:
+                url = row[0]
+                print("HIT_AX", url[:80])
+        except Exception as exc:
+            print("AX db error", type(exc).__name__)
+
     for attempt, frac in enumerate(fracs, 1):
+        if url:
+            break
         click_x = wx + ww // 2
         click_y = wy + int(wh * frac)
         print("CLICK try=%d at=%d,%d" % (attempt, click_x, click_y))
