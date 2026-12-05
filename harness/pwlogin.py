@@ -197,13 +197,19 @@ def main():
             seen = set()
             announced = False
             polls = 0
-            while time.time() < deadline and not caught:
-                u = page.url
-                if u not in seen:
-                    seen.add(u)
-                    log("STATE 3", u.split("?")[0])
-                try:
-                    body = page.inner_text("body")[:500].replace("\n", " | ")
+            consent_clicked = 0
+            err = ""
+            try:
+                while time.time() < deadline and not caught:
+                    u = page.url
+                    if u not in seen:
+                        seen.add(u)
+                        log("STATE 3", u.split("?")[0])
+                    body = ""
+                    try:
+                        body = page.inner_text("body")[:500].replace("\n", " | ")
+                    except Exception as exc:
+                        err = "inner_text:" + type(exc).__name__
                     if body and body not in seen:
                         seen.add(body)
                         log("TEXT", body)
@@ -224,28 +230,34 @@ def main():
                         if polls % 10 == 0:
                             notify("still waiting for 2FA approval "
                                    "(%d s elapsed)" % (polls * 3))
-                except Exception:
-                    pass
-                for sel in ['button:has-text("Continue")',
-                            'button:has-text("Allow")',
-                            'button:has-text("Next")',
-                            'button:has-text("次へ")',
-                            'button:has-text("許可")',
-                            'button:has-text("続行")',
-                            'button:has-text("同意")',
-                            'button:has-text("確認")',
-                            '#submit_approve_access',
-                            'form button[type="submit"]']:
-                    try:
-                        el = page.query_selector(sel)
-                        if el and el.is_visible():
-                            el.click()
-                            log("clicked", sel)
-                            page.wait_for_timeout(2500)
-                            break
-                    except Exception:
-                        pass
-                page.wait_for_timeout(3000)
+
+                    # Only the consent screen has a control worth pressing.
+                    # Clicking submit on the 2FA challenge submits an empty
+                    # code and throws the pending prompt away.
+                    if "Milq" in body or "許可" in body or "allow" in body.lower():
+                        for sel in ['#submit_approve_access',
+                                    'button:has-text("Continue")',
+                                    'button:has-text("Allow")',
+                                    'button:has-text("次へ")',
+                                    'button:has-text("許可")',
+                                    'button:has-text("続行")',
+                                    'button:has-text("同意")']:
+                            try:
+                                el = page.query_selector(sel)
+                                if el and el.is_visible():
+                                    el.click()
+                                    consent_clicked += 1
+                                    log("clicked", sel)
+                                    page.wait_for_timeout(2500)
+                                    break
+                            except Exception:
+                                pass
+                    page.wait_for_timeout(3000)
+            except Exception as exc:
+                err = "loop:" + type(exc).__name__ + ":" + str(exc)[:120]
+            log("LOOP_END caught=%d left=%ds announced=%s clicks=%d err=%s"
+                % (len(caught), int(deadline - time.time()), announced,
+                   consent_clicked, err))
 
             if not caught:
                 for cand in history_urls():
