@@ -121,19 +121,32 @@ def main():
             # the connection instead. Dropping --enable-automation is what
             # keeps navigator.webdriver false, so Google does not treat this
             # as an automated browser.
+            headless = os.environ.get("HEADLESS", "0").strip() not in (
+                "0", "", "false", "False")
+            log("HEADLESS_MODE", headless)
             b = p.chromium.launch_persistent_context(
                 PROFILE,
                 executable_path=browser,
-                headless=False,
+                headless=headless,
                 ignore_default_args=["--enable-automation"],
                 args=[
                     "--disable-blink-features=AutomationControlled",
                     "--no-first-run",
                     "--no-default-browser-check",
-                    "--window-size=1280,900",
+                    "--window-size=1024,768",
                     "--lang=en-US",
+                    # The runner has ~7 GB and little of it free; the 2FA page
+                    # pushed headful Chrome over the edge and the OS killed the
+                    # whole job. Shed every optional process we can.
+                    "--disable-gpu",
+                    "--disable-dev-shm-usage",
+                    "--disable-extensions",
+                    "--disable-component-update",
+                    "--disable-background-networking",
+                    "--mute-audio",
+                    "--renderer-process-limit=1",
                 ],
-                viewport={"width": 1280, "height": 900},
+                viewport={"width": 1024, "height": 768},
             )
             log("CDP up")
             page = b.pages[0] if b.pages else b.new_page()
