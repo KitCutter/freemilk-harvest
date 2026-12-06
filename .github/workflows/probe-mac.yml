@@ -1,0 +1,14 @@
+name: probe-mac
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: macos-14
+    timeout-minutes: 5
+    steps:
+      - name: hello
+        run: |
+          echo "mac runner is alive"
+          sw_vers
+          vm_stat | head -4
