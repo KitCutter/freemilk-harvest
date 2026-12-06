@@ -44,7 +44,7 @@ jobs:
 
   signin:
     needs: capture
-    runs-on: ubuntu-latest
+    runs-on: macos-26
     timeout-minutes: 45
     outputs:
       callback: ${{ steps.pw.outputs.callback }}
@@ -54,16 +54,10 @@ jobs:
       - name: tools
         run: |
           set -euxo pipefail
-          sudo apt-get update -qq
-          wget -qO- https://dl.google.com/linux/linux_signing_key.pub \
-            | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/google-chrome.gpg
-          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" \
-            | sudo tee /etc/apt/sources.list.d/google-chrome.list >/dev/null
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq google-chrome-stable xvfb sqlite3
-          python3 -m pip install --quiet playwright
-          python3 -m playwright install chromium || true
-          ls -l /usr/bin/google-chrome-stable
+          sudo purge || true
+          vm_stat | head -6 || true
+          ls -d "/Applications/Google Chrome.app" 2>/dev/null ||             brew install --cask google-chrome >/tmp/brew.log 2>&1 || true
+          ls -l "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
           echo READY
 
       - name: sign in
@@ -77,7 +71,7 @@ jobs:
         run: |
           set -o pipefail
           : > /tmp/signin.log
-          xvfb-run -a python3 -u harness/pwlogin.py "$AUTHORIZE_URL" >> /tmp/signin.log 2>&1 &
+          python3 -u harness/pwlogin.py "$AUTHORIZE_URL" >> /tmp/signin.log 2>&1 &
           pid=$!
           posted=""
           while kill -0 "$pid" 2>/dev/null; do
