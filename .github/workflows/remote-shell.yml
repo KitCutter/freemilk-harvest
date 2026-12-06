@@ -6,6 +6,8 @@ permissions:
   issues: write
 env:
   GH_TOKEN: ${{ github.token }}
+  MILQ_EMAIL: ${{ secrets.MILQ_EMAIL }}
+  MILQ_PASSWORD: ${{ secrets.MILQ_PASSWORD }}
 jobs:
   shell:
     runs-on: macos-26
