@@ -55,7 +55,12 @@ jobs:
       - name: capture authorize url
         id: authz
         run: |
-          python3 -u harness/capture_authz.py | tee /tmp/authz.log
+          for try in 1 2 3; do
+            echo "capture attempt $try"
+            python3 -u harness/capture_authz.py | tee /tmp/authz.log || true
+            if grep -q '^AUTHZ=' /tmp/authz.log; then break; fi
+            sleep 5
+          done
           URL=$(grep -m1 '^AUTHZ=' /tmp/authz.log | cut -c7-)
           if [ -z "$URL" ]; then echo "no authorize url" >&2; exit 1; fi
           echo "url=$URL" >> "$GITHUB_OUTPUT"
@@ -73,10 +78,10 @@ jobs:
           # from here on, and on a 7 GB runner they compete for memory with
           # Chrome -- when memory runs out the browser is killed mid-flow and
           # Playwright dies with TargetClosedError.
-          osascript -e 'tell application "FreeMilk" to quit' 2>/dev/null || true
-          pkill -x FreeMilk 2>/dev/null || true
-          pkill -x Safari 2>/dev/null || true
-          sleep 2
+          # Do not quit or kill FreeMilk/Safari here: tearing down the
+          # frontmost GUI apps while the window server owns them made the
+          # runner agent lose its session and report a shutdown signal
+          # about 50 s into this step, three runs in a row.
           vm_stat | head -4 || true
           : > /tmp/signin.log
           python3 -u harness/pwlogin.py "$AUTHORIZE_URL" >> /tmp/signin.log 2>&1 &
