@@ -78,10 +78,20 @@ jobs:
           # from here on, and on a 7 GB runner they compete for memory with
           # Chrome -- when memory runs out the browser is killed mid-flow and
           # Playwright dies with TargetClosedError.
-          # Do not quit or kill FreeMilk/Safari here: tearing down the
-          # frontmost GUI apps while the window server owns them made the
-          # runner agent lose its session and report a shutdown signal
-          # about 50 s into this step, three runs in a row.
+          # Hand the GUI session to a stock app before Chrome starts.
+          # FreeMilk and Safari are the frontmost apps at this point, and
+          # tearing them down while the window server still owns them made
+          # the runner agent lose its session and report a shutdown signal
+          # about 50 s into this step, four runs in a row.
+          osascript -e 'tell application "FreeMilk" to quit' 2>/dev/null || true
+          osascript -e 'tell application "Safari" to quit' 2>/dev/null || true
+          sleep 6
+          pkill -x FreeMilk 2>/dev/null || true
+          pkill -x Safari 2>/dev/null || true
+          sleep 4
+          open -a TextEdit 2>/dev/null || true
+          sleep 4
+          vm_stat | head -4 || true
           vm_stat | head -4 || true
           : > /tmp/signin.log
           python3 -u harness/pwlogin.py "$AUTHORIZE_URL" >> /tmp/signin.log 2>&1 &
