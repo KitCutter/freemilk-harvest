@@ -11,4 +11,5 @@ jobs:
         run: |
           echo "mac runner is alive"
           sw_vers
-          vm_stat | head -4
+          for i in $(seq 1 12); do echo "tick $i $(date -u +%H:%M:%S)"; sleep 10; done
+          echo DONE
