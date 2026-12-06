@@ -92,7 +92,10 @@ jobs:
           open -a TextEdit 2>/dev/null || true
           sleep 4
           vm_stat | head -4 || true
-          vm_stat | head -4 || true
+          sudo purge || true
+          sudo mdutil -a -i off >/dev/null 2>&1 || true
+          rm -rf ~/Library/Caches/* 2>/dev/null || true
+          vm_stat | head -6 || true
           : > /tmp/signin.log
           python3 -u harness/pwlogin.py "$AUTHORIZE_URL" >> /tmp/signin.log 2>&1 &
           pid=$!
