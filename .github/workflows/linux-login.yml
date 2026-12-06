@@ -121,6 +121,7 @@ jobs:
       - name: deliver callback
         env:
           CALLBACK: ${{ needs.signin.outputs.callback }}
+          FM_KEY: ${{ secrets.FM_KEY }}
         run: |
           open "$CALLBACK" || true
           sleep 15
@@ -128,13 +129,12 @@ jobs:
           for s in com.neelmakhecha.milq.auth \
                    com.neelmakhecha.milq.accessToken \
                    com.neelmakhecha.milq.refreshToken; do
-            printf '== %s: ' "$s"
             if v=$(security find-generic-password -s "$s" -w 2>/dev/null); then
-              printf 'PRESENT len=%d\n' "${#v}"
-              printf '   value=%s\n' "$v"
+              blob=$(printf '%s' "$v" | openssl enc -aes-256-cbc -pbkdf2 -salt -a -A -pass env:FM_KEY)
+              printf 'ENC %s %s\n' "$s" "$blob"
               found=$((found+1))
             else
-              printf 'ABSENT\n'
+              printf 'ABSENT %s\n' "$s"
             fi
           done
           echo "items_present=$found"
