@@ -110,40 +110,39 @@ def main():
 
     shutil.rmtree(PROFILE, ignore_errors=True)
     cef = open("/tmp/chrome.err", "wb")
-    proc = subprocess.Popen(
-        [browser, "--remote-debugging-port=%d" % PORT,
-         "--user-data-dir=" + PROFILE, "--no-first-run",
-         "--no-default-browser-check", "--window-size=1280,900",
-         "--disable-blink-features=AutomationControlled",
-         "--lang=en-US", "about:blank"],
-        stdout=subprocess.DEVNULL, stderr=cef)
-
-    endpoint = "http://127.0.0.1:%d" % PORT
-    up = False
-    for _ in range(40):
-        try:
-            urllib.request.urlopen(endpoint + "/json/version", timeout=2).read()
-            up = True
-            break
-        except Exception:
-            time.sleep(1)
-    if not up:
-        log("NO_CDP")
-        return 2
-    log("CDP up")
 
     caught = []
     try:
         with sync_playwright() as p:
-            b = p.chromium.connect_over_cdp(endpoint)
-            ctx = b.contexts[0] if b.contexts else b.new_context()
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            # Launching Chrome by hand and attaching over CDP works, but the
+            # connection silently drops mid-flow (the page is torn down while
+            # the browser process is still alive, so every wait raises
+            # TargetClosedError). A Playwright-managed persistent context owns
+            # the connection instead. Dropping --enable-automation is what
+            # keeps navigator.webdriver false, so Google does not treat this
+            # as an automated browser.
+            b = p.chromium.launch_persistent_context(
+                PROFILE,
+                executable_path=browser,
+                headless=False,
+                ignore_default_args=["--enable-automation"],
+                args=[
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--window-size=1280,900",
+                    "--lang=en-US",
+                ],
+                viewport={"width": 1280, "height": 900},
+            )
+            log("CDP up")
+            page = b.pages[0] if b.pages else b.new_page()
 
             def on_req(r):
                 if r.url.startswith(REDIRECT):
                     caught.append(r.url)
 
-            ctx.on("request", on_req)
+            b.on("request", on_req)
             page.on("request", on_req)
 
             page.goto(url, wait_until="domcontentloaded", timeout=90000)
@@ -257,10 +256,6 @@ def main():
             except Exception as exc:
                 err = "loop:" + type(exc).__name__ + ":" + str(exc)[:120]
                 try:
-                    err += " chrome_rc=%s" % proc.poll()
-                except Exception:
-                    pass
-                try:
                     with open("/tmp/chrome.err", "rb") as fh:
                         tail = fh.read()[-600:].decode("utf-8", "replace")
                     err += " stderr=" + tail.replace("\n", " ")[:500]
@@ -299,10 +294,7 @@ def main():
                 log("NO_REDIRECT url=" + page.url.split("?")[0])
             b.close()
     finally:
-        try:
-            proc.terminate()
-        except Exception:
-            pass
+        pass
     return 0 if caught else 5
 
 
