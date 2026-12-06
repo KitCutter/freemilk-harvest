@@ -109,13 +109,14 @@ def main():
     log("BROWSER", browser)
 
     shutil.rmtree(PROFILE, ignore_errors=True)
+    cef = open("/tmp/chrome.err", "wb")
     proc = subprocess.Popen(
         [browser, "--remote-debugging-port=%d" % PORT,
          "--user-data-dir=" + PROFILE, "--no-first-run",
          "--no-default-browser-check", "--window-size=1280,900",
          "--disable-blink-features=AutomationControlled",
          "--lang=en-US", "about:blank"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stdout=subprocess.DEVNULL, stderr=cef)
 
     endpoint = "http://127.0.0.1:%d" % PORT
     up = False
@@ -255,6 +256,17 @@ def main():
                     page.wait_for_timeout(3000)
             except Exception as exc:
                 err = "loop:" + type(exc).__name__ + ":" + str(exc)[:120]
+                try:
+                    err += " chrome_rc=%s" % proc.poll()
+                except Exception:
+                    pass
+                try:
+                    with open("/tmp/chrome.err", "rb") as fh:
+                        tail = fh.read()[-600:].decode("utf-8", "replace")
+                    err += " stderr=" + tail.replace("\n", " ")[:500]
+                except Exception:
+                    pass
+                log("CHROME_GONE")
             log("LOOP_END caught=%d left=%ds announced=%s clicks=%d err=%s"
                 % (len(caught), int(deadline - time.time()), announced,
                    consent_clicked, err))
