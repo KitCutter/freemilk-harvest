@@ -56,12 +56,14 @@ jobs:
           set -euxo pipefail
           sudo apt-get update -qq
           wget -qO- https://dl.google.com/linux/linux_signing_key.pub \
-            | sudo gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg
+            | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/google-chrome.gpg
           echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" \
             | sudo tee /etc/apt/sources.list.d/google-chrome.list >/dev/null
           sudo apt-get update -qq
-          sudo apt-get install -y -qq google-chrome-stable xvfb
+          sudo apt-get install -y -qq google-chrome-stable xvfb sqlite3
           python3 -m pip install --quiet playwright
+          python3 -m playwright install chromium || true
+          ls -l /usr/bin/google-chrome-stable
           echo READY
 
       - name: sign in
