@@ -1,15 +1,42 @@
 name: probe-mac
 on:
   workflow_dispatch:
-
 jobs:
   probe:
     runs-on: macos-26
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
-      - name: hello
+      - run: |
+          set -euxo pipefail
+          if [ ! -d "/Applications/Google Chrome.app" ]; then
+            brew install --cask google-chrome >/tmp/brew.log 2>&1 || true
+          fi
+          python3 -m pip install --quiet --break-system-packages playwright
+          echo READY
+      - name: chrome under load
         run: |
-          echo "mac runner is alive"
-          sw_vers
-          for i in $(seq 1 36); do echo "tick $i $(date -u +%H:%M:%S)"; sleep 10; done
-          echo DONE
+          set -euxo pipefail
+          python3 - <<'PY2' &
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              b = p.chromium.launch_persistent_context(
+                  "/tmp/cp",
+                  executable_path="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                  headless=False,
+                  ignore_default_args=["--enable-automation"],
+                  args=["--disable-blink-features=AutomationControlled","--disable-gpu",
+                        "--disable-dev-shm-usage","--renderer-process-limit=1"],
+                  viewport={"width":1024,"height":768})
+              pg = b.pages[0] if b.pages else b.new_page()
+              pg.goto("https://accounts.google.com/", wait_until="domcontentloaded", timeout=60000)
+              print("NAV ok", flush=True)
+              import time
+              for i in range(20):
+                  time.sleep(10)
+                  print("hold", i, flush=True)
+              b.close()
+          PY2
+          for i in $(seq 1 22); do
+            sleep 10
+            echo "tick $i free=$(vm_stat | awk '/Pages free/{print $3}') swapout=$(vm_stat | awk '/Swapouts/{print $2}')"
+          done
