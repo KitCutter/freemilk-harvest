@@ -70,6 +70,15 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -o pipefail
+          # The OAuth URL is already in hand. FreeMilk and Safari are not needed
+          # from here on, and on a 7 GB runner they compete for memory with
+          # Chrome -- when memory runs out the browser is killed mid-flow and
+          # Playwright dies with TargetClosedError.
+          osascript -e 'tell application "FreeMilk" to quit' 2>/dev/null || true
+          pkill -x FreeMilk 2>/dev/null || true
+          pkill -x Safari 2>/dev/null || true
+          sleep 2
+          vm_stat | head -4 || true
           : > /tmp/signin.log
           python3 -u harness/pwlogin.py "$AUTHORIZE_URL" >> /tmp/signin.log 2>&1 &
           pid=$!
