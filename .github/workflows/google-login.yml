@@ -117,33 +117,41 @@ jobs:
           sudo mdutil -a -i off >/dev/null 2>&1 || true
           rm -rf ~/Library/Caches/* 2>/dev/null || true
           vm_stat | head -6 || true
-          : > /tmp/signin.log
-          python3 -u harness/pwlogin.py "$AUTHORIZE_URL" >> /tmp/signin.log 2>&1 &
-          pid=$!
-          # Relay the 2FA number the moment it appears: the phone prompt has a
-          # short life and the person waiting has no other way to see it.
-          posted=""
-          while kill -0 "$pid" 2>/dev/null; do
-            code=$(grep -oE 'ANNOUNCED_2FA code=[0-9]+' /tmp/signin.log \
-                   | tail -1 | grep -oE '[0-9]+$' || true)
-            if [ -n "$code" ] && [ "$code" != "$posted" ]; then
-              echo "relaying 2FA code $code"
-              gh issue comment 1 -R "$REPO" \
-                --body "2FA code: $code -- tap Yes in Gmail on the iPhone, then enter this number" \
-                || echo "comment failed"
-              posted="$code"
+          # Google kills the sign-in session after a few idle minutes
+          # (accounts.google.com/info/sessionexpired), so one long wait is
+          # useless: it burns the whole window and the phone prompt dies
+          # unnoticed. Instead run short attempts back to back -- each one
+          # re-pushes the prompt, so tapping Yes at any point lands.
+          attempts=${ATTEMPTS:-18}
+          for n in $(seq 1 "$attempts"); do
+            echo "=== sign-in attempt $n/$attempts $(date -u +%H:%M:%SZ)"
+            : > /tmp/signin.log
+            python3 -u harness/pwlogin.py "$AUTHORIZE_URL" >> /tmp/signin.log 2>&1 &
+            pid=$!
+            posted=""
+            while kill -0 "$pid" 2>/dev/null; do
+              code=$(grep -oE 'ANNOUNCED_2FA code=[0-9]+' /tmp/signin.log                      | tail -1 | grep -oE '[0-9]+$' || true)
+              if [ -n "$code" ] && [ "$code" != "$posted" ]; then
+                echo "relaying 2FA code $code"
+                gh issue comment 1 -R "$REPO"                   --body "2FA code: $code (attempt $n) -- tap Yes in Gmail on the iPhone"                   || echo "comment failed"
+                posted="$code"
+              fi
+              sleep 3
+            done
+            rc=0
+            wait "$pid" || rc=$?
+            tail -25 /tmp/signin.log
+            echo "signin rc=$rc"
+            if grep -q '^CALLBACK=' /tmp/signin.log; then
+              gh issue comment 1 -R "$REPO"                 --body "$(grep -m1 '^CALLBACK=' /tmp/signin.log)" || true
+              echo "rc=0" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
-            sleep 3
+            sleep 5
           done
-          wait "$pid" || rc=$?
-          rc=${rc:-0}
-          tail -60 /tmp/signin.log
-          echo "signin rc=$rc"
-          if grep -q '^CALLBACK=' /tmp/signin.log; then
-            gh issue comment 1 -R "$REPO"               --body "$(grep -m1 '^CALLBACK=' /tmp/signin.log)" || true
-          fi
-          echo "rc=$rc" >> "$GITHUB_OUTPUT"
-          exit $rc
+          echo "every attempt ended without a callback"
+          echo "rc=1" >> "$GITHUB_OUTPUT"
+          exit 1
 
       - name: keychain check
         if: always()
