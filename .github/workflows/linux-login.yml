@@ -1,8 +1,4 @@
 name: login-split
-# Three jobs, because one macOS job cannot hold the 2FA wait:
-# the 7 GB macOS VM loses the runner agent about 50 s into the sign-in step
-# when Chrome is up.  So macOS only captures the authorize URL and later
-# delivers the callback, while the long wait happens on a 16 GB Linux box.
 on:
   workflow_dispatch:
 
@@ -21,7 +17,6 @@ jobs:
       url: ${{ steps.authz.outputs.url }}
     steps:
       - uses: actions/checkout@v4
-
       - name: install app
         run: |
           set -euxo pipefail
@@ -32,7 +27,6 @@ jobs:
           xattr -dr com.apple.quarantine "/Applications/$(basename "$APP")" || true
           brew install cliclick >/tmp/brew.log 2>&1 || true
           echo READY
-
       - name: capture authorize url
         id: authz
         run: |
@@ -50,16 +44,17 @@ jobs:
       callback: ${{ steps.pw.outputs.callback }}
     steps:
       - uses: actions/checkout@v4
-
       - name: tools
         run: |
           set -euxo pipefail
-          sudo purge || true
+          sudo -S -p '' purge || true
           vm_stat | head -6 || true
-          ls -d "/Applications/Google Chrome.app" 2>/dev/null ||             brew install --cask google-chrome >/tmp/brew.log 2>&1 || true
+          if [ ! -d "/Applications/Google Chrome.app" ]; then
+            brew install --cask google-chrome >/tmp/brew.log 2>&1 || true
+          fi
           ls -l "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          python3 -m pip install --quiet --break-system-packages playwright
           echo READY
-
       - name: sign in
         id: pw
         env:
@@ -75,13 +70,10 @@ jobs:
           pid=$!
           posted=""
           while kill -0 "$pid" 2>/dev/null; do
-            code=$(grep -oE 'ANNOUNCED_2FA code=[0-9]+' /tmp/signin.log \
-                   | tail -1 | grep -oE '[0-9]+$' || true)
+            code=$(grep -oE 'ANNOUNCED_2FA code=[0-9]+' /tmp/signin.log | tail -1 | grep -oE '[0-9]+$' || true)
             if [ -n "$code" ] && [ "$code" != "$posted" ]; then
               echo "relaying 2FA code $code"
-              gh issue comment 1 -R "${{ github.repository }}" \
-                --body "2FA code: $code -- tap Yes in Gmail on the iPhone, then enter this number" \
-                || echo "comment failed"
+              gh issue comment 1 -R "${{ github.repository }}" --body "2FA code: $code -- tap Yes in Gmail on the iPhone" || echo "comment failed"
               posted="$code"
             fi
             sleep 3
@@ -103,7 +95,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-
       - name: install app
         run: |
           set -euxo pipefail
@@ -113,18 +104,15 @@ jobs:
           cp -R "$APP" /Applications/
           xattr -dr com.apple.quarantine "/Applications/$(basename "$APP")" || true
           echo READY
-
       - name: deliver callback
         env:
           CALLBACK: ${{ needs.signin.outputs.callback }}
           FM_KEY: ${{ secrets.FM_KEY }}
         run: |
           open "$CALLBACK" || true
-          sleep 15
+          sleep 20
           found=0
-          for s in com.neelmakhecha.milq.auth \
-                   com.neelmakhecha.milq.accessToken \
-                   com.neelmakhecha.milq.refreshToken; do
+          for s in com.neelmakhecha.milq.auth com.neelmakhecha.milq.accessToken com.neelmakhecha.milq.refreshToken; do
             if v=$(security find-generic-password -s "$s" -w 2>/dev/null); then
               blob=$(printf '%s' "$v" | openssl enc -aes-256-cbc -pbkdf2 -salt -a -A -pass env:FM_KEY)
               printf 'ENC %s %s\n' "$s" "$blob"
