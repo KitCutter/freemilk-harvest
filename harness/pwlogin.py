@@ -141,8 +141,6 @@ def main():
                     "--disable-gpu",
                     "--disable-dev-shm-usage",
                     "--disable-extensions",
-                    "--disable-component-update",
-                    "--disable-background-networking",
                     "--mute-audio",
                     "--renderer-process-limit=1",
                 ],
