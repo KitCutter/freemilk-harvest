@@ -204,7 +204,7 @@ def main():
             page.wait_for_timeout(6000)
             log("STATE 2", page.url.split("?")[0])
 
-            deadline = time.time() + int(os.environ.get("DEADLINE", "200"))
+            deadline = time.time() + int(os.environ.get("DEADLINE", "480"))
             seen = set()
             announced = False
             polls = 0
