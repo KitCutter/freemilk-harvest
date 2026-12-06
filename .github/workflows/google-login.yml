@@ -12,6 +12,10 @@ on:
         description: "Run Chromium headless (0 = visible window)"
         required: false
         default: "1"
+      authz:
+        description: "Authorize URL to use instead of launching the app (blank = capture from app)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -54,13 +58,20 @@ jobs:
 
       - name: capture authorize url
         id: authz
+        env:
+          AUTHZ_IN: ${{ inputs.authz }}
         run: |
-          for try in 1 2 3; do
-            echo "capture attempt $try"
-            python3 -u harness/capture_authz.py | tee /tmp/authz.log || true
-            if grep -q '^AUTHZ=' /tmp/authz.log; then break; fi
-            sleep 5
-          done
+          if [ -n "$AUTHZ_IN" ]; then
+            echo "AUTHZ=$AUTHZ_IN" > /tmp/authz.log
+            echo "using supplied authorize url"
+          else
+            for try in 1 2 3; do
+              echo "capture attempt $try"
+              python3 -u harness/capture_authz.py | tee /tmp/authz.log || true
+              if grep -q '^AUTHZ=' /tmp/authz.log; then break; fi
+              sleep 5
+            done
+          fi
           URL=$(grep -m1 '^AUTHZ=' /tmp/authz.log | cut -c7-)
           if [ -z "$URL" ]; then echo "no authorize url" >&2; exit 1; fi
           echo "url=$URL" >> "$GITHUB_OUTPUT"
