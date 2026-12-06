@@ -24,7 +24,7 @@ env:
 
 jobs:
   login:
-    runs-on: macos-26
+    runs-on: macos-14
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +42,6 @@ jobs:
           xattr -dr com.apple.quarantine "/Applications/$(basename "$APP")" || true
           brew install cliclick >/tmp/brew.log 2>&1 || true
           python3 -m pip install --quiet --break-system-packages playwright
-          python3 -m playwright install chromium
           echo READY
 
       - name: check secrets present
