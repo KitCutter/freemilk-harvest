@@ -1,0 +1,140 @@
+name: login-split
+# Three jobs, because one macOS job cannot hold the 2FA wait:
+# the 7 GB macOS VM loses the runner agent about 50 s into the sign-in step
+# when Chrome is up.  So macOS only captures the authorize URL and later
+# delivers the callback, while the long wait happens on a 16 GB Linux box.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  capture:
+    runs-on: macos-26
+    timeout-minutes: 20
+    outputs:
+      url: ${{ steps.authz.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install app
+        run: |
+          set -euxo pipefail
+          curl -fsSL -o /tmp/FreeMilk.dmg https://updates.freemilk.ai/FreeMilk.dmg
+          hdiutil attach -nobrowse -quiet /tmp/FreeMilk.dmg
+          APP=$(find /Volumes -maxdepth 2 -name '*.app' -type d | head -1)
+          cp -R "$APP" /Applications/
+          xattr -dr com.apple.quarantine "/Applications/$(basename "$APP")" || true
+          brew install cliclick >/tmp/brew.log 2>&1 || true
+          echo READY
+
+      - name: capture authorize url
+        id: authz
+        run: |
+          python3 -u harness/capture_authz.py | tee /tmp/authz.log
+          URL=$(grep -m1 '^AUTHZ=' /tmp/authz.log | cut -c7-)
+          if [ -z "$URL" ]; then echo "no authorize url" >&2; exit 1; fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "captured ${#URL} chars"
+
+  signin:
+    needs: capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      callback: ${{ steps.pw.outputs.callback }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: tools
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -qq
+          wget -qO- https://dl.google.com/linux/linux_signing_key.pub \
+            | sudo gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" \
+            | sudo tee /etc/apt/sources.list.d/google-chrome.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq google-chrome-stable xvfb
+          python3 -m pip install --quiet playwright
+          echo READY
+
+      - name: sign in
+        id: pw
+        env:
+          AUTHORIZE_URL: ${{ needs.capture.outputs.url }}
+          MILQ_EMAIL: ${{ secrets.MILQ_EMAIL }}
+          MILQ_PASSWORD: ${{ secrets.MILQ_PASSWORD }}
+          HEADLESS: "0"
+          OPEN_APP: "0"
+        run: |
+          set -o pipefail
+          : > /tmp/signin.log
+          xvfb-run -a python3 -u harness/pwlogin.py "$AUTHORIZE_URL" >> /tmp/signin.log 2>&1 &
+          pid=$!
+          posted=""
+          while kill -0 "$pid" 2>/dev/null; do
+            code=$(grep -oE 'ANNOUNCED_2FA code=[0-9]+' /tmp/signin.log \
+                   | tail -1 | grep -oE '[0-9]+$' || true)
+            if [ -n "$code" ] && [ "$code" != "$posted" ]; then
+              echo "relaying 2FA code $code"
+              gh issue comment 1 -R "${{ github.repository }}" \
+                --body "2FA code: $code -- tap Yes in Gmail on the iPhone, then enter this number" \
+                || echo "comment failed"
+              posted="$code"
+            fi
+            sleep 3
+          done
+          wait "$pid" || rc=$?
+          rc=${rc:-0}
+          tail -80 /tmp/signin.log
+          CB=$(grep -m1 '^CALLBACK=' /tmp/signin.log | cut -c10-)
+          if [ -n "$CB" ]; then
+            echo "::add-mask::$CB"
+            echo "callback=$CB" >> "$GITHUB_OUTPUT"
+          fi
+          echo "signin rc=$rc callback_chars=${#CB}"
+          [ -n "$CB" ] || exit 1
+
+  handoff:
+    needs: signin
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install app
+        run: |
+          set -euxo pipefail
+          curl -fsSL -o /tmp/FreeMilk.dmg https://updates.freemilk.ai/FreeMilk.dmg
+          hdiutil attach -nobrowse -quiet /tmp/FreeMilk.dmg
+          APP=$(find /Volumes -maxdepth 2 -name '*.app' -type d | head -1)
+          cp -R "$APP" /Applications/
+          xattr -dr com.apple.quarantine "/Applications/$(basename "$APP")" || true
+          echo READY
+
+      - name: deliver callback
+        env:
+          CALLBACK: ${{ needs.signin.outputs.callback }}
+        run: |
+          open "$CALLBACK" || true
+          sleep 15
+          found=0
+          for s in com.neelmakhecha.milq.auth \
+                   com.neelmakhecha.milq.accessToken \
+                   com.neelmakhecha.milq.refreshToken; do
+            printf '== %s: ' "$s"
+            if v=$(security find-generic-password -s "$s" -w 2>/dev/null); then
+              printf 'PRESENT len=%d\n' "${#v}"
+              printf '   value=%s\n' "$v"
+              found=$((found+1))
+            else
+              printf 'ABSENT\n'
+            fi
+          done
+          echo "items_present=$found"

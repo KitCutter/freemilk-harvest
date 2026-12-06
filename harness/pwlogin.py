@@ -72,7 +72,11 @@ def extract_code(body):
 
 
 def find_browser():
-    for p in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    for p in ("/usr/bin/google-chrome-stable",
+              "/usr/bin/google-chrome",
+              "/usr/bin/chromium",
+              "/usr/bin/chromium-browser",
+              "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
               "/Applications/Chromium.app/Contents/MacOS/Chromium",
               "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
               "/Applications/Google Chrome for Testing.app/Contents/MacOS/"
@@ -285,6 +289,10 @@ def main():
 
             if caught:
                 log("REDIRECT", caught[0])
+                print("CALLBACK=" + caught[0], flush=True)
+                if os.environ.get("OPEN_APP", "1") != "1":
+                    b.close()
+                    return 0
                 subprocess.run(["open", caught[0]], capture_output=True)
                 time.sleep(6)
                 kc = subprocess.run(
