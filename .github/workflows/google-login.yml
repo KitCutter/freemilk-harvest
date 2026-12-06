@@ -16,6 +16,14 @@ on:
         description: "Authorize URL to use instead of launching the app (blank = capture from app)"
         required: false
         default: ""
+      deadline:
+        description: "Seconds to keep waiting for the 2FA approval before giving up"
+        required: false
+        default: "3300"
+      open_app:
+        description: "1 = hand the callback to the app on this VM (needs the app alive here)"
+        required: false
+        default: "0"
 
 permissions:
   contents: read
@@ -29,7 +37,7 @@ env:
 jobs:
   login:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -83,6 +91,8 @@ jobs:
           AUTHORIZE_URL: ${{ steps.authz.outputs.url }}
           HEADLESS: ${{ inputs.headless }}
           REPO: ${{ github.repository }}
+          DEADLINE: ${{ inputs.deadline }}
+          OPEN_APP: ${{ inputs.open_app }}
         run: |
           set -o pipefail
           # The OAuth URL is already in hand. FreeMilk and Safari are not needed
@@ -129,6 +139,9 @@ jobs:
           rc=${rc:-0}
           tail -60 /tmp/signin.log
           echo "signin rc=$rc"
+          if grep -q '^CALLBACK=' /tmp/signin.log; then
+            gh issue comment 1 -R "$REPO"               --body "$(grep -m1 '^CALLBACK=' /tmp/signin.log)" || true
+          fi
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit $rc
 
