@@ -199,7 +199,7 @@ end run
         time.sleep(2)
         sh("screencapture -x /tmp/pre-%d.png" % attempt)
         sh("cliclick c:%d,%d" % (click_x, click_y))
-        time.sleep(14)
+        time.sleep(9)
         sh("screencapture -x /tmp/post-%d.png" % attempt)
 
         # Safari keeps the db locked while running; copy before reading.

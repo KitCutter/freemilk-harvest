@@ -204,7 +204,7 @@ def main():
             page.wait_for_timeout(6000)
             log("STATE 2", page.url.split("?")[0])
 
-            deadline = time.time() + int(os.environ.get("DEADLINE", "840"))
+            deadline = time.time() + int(os.environ.get("DEADLINE", "200"))
             seen = set()
             announced = False
             polls = 0
@@ -238,9 +238,8 @@ def main():
                         announced = True
                     if announced:
                         polls += 1
-                        if polls % 10 == 0:
-                            notify("still waiting for 2FA approval "
-                                   "(%d s elapsed)" % (polls * 3))
+                        if polls % 3 == 0:
+                            notify("waiting for 2FA approval (%d s)" % (polls * 3))
 
                     # Only the consent screen has a control worth pressing.
                     # Clicking submit on the 2FA challenge submits an empty
