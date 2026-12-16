@@ -1,0 +1,118 @@
+name: enrol
+# One-shot enrolment: mint DeviceCheck token on the runner, exchange the
+# stored Google refresh token for an identity token, POST /auth/google,
+# then /auth/configs. The session + profile JSON is posted to issue #1
+# encrypted with ENC_KEY (AES-256-CBC/PBKDF2, openssl).
+on:
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GOOGLE_RT: ${{ secrets.GOOGLE_RT }}
+  ENC_KEY: ${{ secrets.ENC_KEY }}
+
+jobs:
+  enrol:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - name: enrol
+        run: |
+          set -uo pipefail
+          cd /tmp
+          CID="311745113120-qptt8h4kcsb3p2tbd8bpg3n9etvjf3km.apps.googleusercontent.com"
+          stage() { gh issue comment 1 -R "$GITHUB_REPOSITORY" \
+                        --body "STAGE $1: $2" >/dev/null 2>&1 || true; }
+
+          # 1. DeviceCheck
+          cat > dc.swift <<'SW'
+          import DeviceCheck
+          import Foundation
+          let sem = DispatchSemaphore(value: 0)
+          DCDevice.current.generateToken { t, e in
+              if let t = t { print("DCT=" + t.base64EncodedString()) }
+              else { FileHandle.standardError.write(Data(("ERR " + (e?.localizedDescription ?? "?") + "\n").utf8)) }
+              sem.signal()
+          }
+          _ = sem.wait(timeout: .now() + 45)
+          SW
+          if ! swiftc -O -o dc dc.swift 2>dc.build; then
+            stage SWIFT "build fail"; cat dc.build; exit 1
+          fi
+          stage SWIFT "compiled"
+          ./dc > dc.out 2>dc.err & DCPID=$!
+          for i in $(seq 1 18); do kill -0 $DCPID 2>/dev/null || break; sleep 5; done
+          kill -9 $DCPID 2>/dev/null || true
+          DCT=$(grep '^DCT=' dc.out | head -1 | cut -c5-)
+          [ -n "${DCT:-}" ] || { stage DC "FAIL $(cat dc.err | head -2)"; exit 1; }
+          stage DC "ok len=${#DCT}"
+
+          # 2. Google identity token
+          T=$(curl -sS --max-time 30 -X POST https://oauth2.googleapis.com/token \
+              -H 'Content-Type: application/x-www-form-urlencoded' \
+              -d "client_id=$CID&grant_type=refresh_token&refresh_token=$GOOGLE_RT")
+          IDT=$(printf '%s' "$T" | python3 -c 'import sys,json;print(json.load(sys.stdin)["id_token"])' 2>/dev/null)
+          AT=$(printf '%s' "$T" | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])' 2>/dev/null)
+          [ -n "${IDT:-}" ] || { stage OAUTH "fail"; exit 1; }
+          UI=$(curl -sS --max-time 30 -H "Authorization: Bearer $AT" \
+               https://www.googleapis.com/oauth2/v3/userinfo)
+          EMAIL=$(printf '%s' "$UI" | python3 -c 'import sys,json;print(json.load(sys.stdin)["email"])' 2>/dev/null)
+          NAME=$(printf '%s' "$UI" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("name") or "")' 2>/dev/null)
+          stage OAUTH "acct=$EMAIL"
+
+          # 3. enrol
+          BODY=$(python3 - "$DCT" "$IDT" "$EMAIL" "$NAME" <<'PY'
+          import json,sys
+          print(json.dumps({"device_check_token":sys.argv[1],
+                            "identity_token":sys.argv[2],
+                            "user_info":{"email":sys.argv[3],"name":sys.argv[4]}}))
+          PY
+          )
+          DEVID=$(uuidgen)
+          RESP=$(curl -sS --max-time 40 -w '\n%{http_code}' -X POST \
+              https://api.milq.ai/auth/google \
+              -H 'content-type: application/json' -H 'accept: application/json' \
+              -H 'accept-language: ja' -H 'x-client-type: phone_code' \
+              -H 'x-app-version: 2.3.0' -H "x-device-id: $DEVID" \
+              -H 'user-agent: PhoneCode/57 CFNetwork/3860.600.12 Darwin/25.5.0' \
+              -d "$BODY")
+          CODE=$(printf '%s' "$RESP" | tail -1)
+          SESS=$(printf '%s' "$RESP" | sed '$d')
+          stage ENROL "http=$CODE body[:160]=$(printf '%s' "$SESS" | head -c 160)"
+          printf '%s' "$SESS" > sess.json
+          printf '%s' "$DEVID" > devid
+
+          # 4. configs if enrolled
+          ACCESS=$(printf '%s' "$SESS" | python3 -c 'import sys,json
+          try: print(json.load(sys.stdin)["access_token"])
+          except Exception: pass')
+          if [ -n "${ACCESS:-}" ]; then
+            curl -sS --max-time 30 \
+              'https://api.milq.ai/auth/configs?build_channel=phonecode&provider=milq' \
+              -H "authorization: Bearer $ACCESS" -H 'accept: application/json' \
+              -H 'x-client-type: phone_code' -H 'x-app-version: 2.3.0' \
+              -H "x-device-id: $DEVID" \
+              -H 'user-agent: PhoneCode/57 CFNetwork/3860.600.12 Darwin/25.5.0' \
+              > cfg.json
+            stage CONFIGS "len=$(wc -c < cfg.json)"
+          else
+            echo '{}' > cfg.json
+          fi
+
+          # 5. encrypted result
+          python3 - <<'PY'
+          import json
+          try: s = json.load(open("sess.json"))
+          except Exception: s = {}
+          try: c = json.load(open("cfg.json"))
+          except Exception: c = {}
+          open("result.json","w").write(json.dumps({"session":s,"configs":c}))
+          PY
+          openssl enc -aes-256-cbc -pbkdf2 -a -A -pass env:ENC_KEY \
+              -in result.json -out enc.b64
+          gh issue comment 1 -R "$GITHUB_REPOSITORY" --body "ENCB64:$(cat enc.b64)" \
+              >/dev/null && echo posted || echo post-failed
+          echo ENROLDONE
