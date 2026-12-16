@@ -29,9 +29,24 @@ PORT = 9222
 url = sys.argv[1]
 email = os.environ.get("MILQ_EMAIL", "")
 password = os.environ.get("MILQ_PASSWORD", "")
+totp_seed = os.environ.get("MILQ_TOTP_SEED", "").replace(" ", "").upper()
 if not email or not password:
     print("NO_REDIRECT url=<missing MILQ_EMAIL/MILQ_PASSWORD in env>")
     sys.exit(2)
+
+
+def totp(seed):
+    """RFC 6238 TOTP, stdlib only. `seed` is the base32 secret."""
+    import base64
+    import hashlib
+    import hmac
+    import struct
+    key = base64.b32decode(seed + "=" * (-len(seed) % 8))
+    h = hmac.new(key, struct.pack(">Q", int(time.time() // 30)),
+                 hashlib.sha1).digest()
+    o = h[-1] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF)
+                     % 1000000)
 
 
 def log(*a):
@@ -213,6 +228,7 @@ def main():
             announced = False
             polls = 0
             consent_clicked = 0
+            totp_done_for = ""
             err = ""
             try:
                 while time.time() < deadline and not caught:
@@ -228,6 +244,24 @@ def main():
                     if body and body not in seen:
                         seen.add(body)
                         log("TEXT", body)
+                    if (totp_seed and "challenge" in u
+                            and totp_done_for != u):
+                        for sel in ('input[name="totpPin"]', '#totpPin',
+                                    'input[autocomplete="one-time-code"]'):
+                            try:
+                                el = page.query_selector(sel)
+                                if el and el.is_visible():
+                                    el.click()
+                                    el.type(totp(totp_seed), delay=90)
+                                    page.keyboard.press("Enter")
+                                    totp_done_for = u
+                                    log("TOTP_ENTERED", sel)
+                                    page.wait_for_timeout(4000)
+                                    break
+                            except Exception:
+                                pass
+                        if totp_done_for == u:
+                            continue
                     if not announced and ("Verify it" in body or "challenge/dp"
                                           in u or "tap " in body):
                         code = extract_code(body)

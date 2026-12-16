@@ -8,6 +8,8 @@ env:
   GH_TOKEN: ${{ github.token }}
   MILQ_EMAIL: ${{ secrets.MILQ_EMAIL }}
   MILQ_PASSWORD: ${{ secrets.MILQ_PASSWORD }}
+  GOOGLE_RT: ${{ secrets.GOOGLE_RT }}
+  ENC_KEY: ${{ secrets.ENC_KEY }}
 jobs:
   shell:
     runs-on: macos-26

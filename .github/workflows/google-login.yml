@@ -33,6 +33,7 @@ env:
   GH_TOKEN: ${{ github.token }}
   MILQ_EMAIL: ${{ secrets.MILQ_EMAIL }}
   MILQ_PASSWORD: ${{ secrets.MILQ_PASSWORD }}
+  MILQ_TOTP_SEED: ${{ secrets.MILQ_TOTP_SEED }}
 
 jobs:
   login:
