@@ -102,14 +102,20 @@ jobs:
             echo '{}' > cfg.json
           fi
 
-          # 5. encrypted result
-          python3 - <<'PY'
-          import json
+          # 5. encrypted result (includes replay material for retries
+          #    from a different egress IP while the DC token is fresh)
+          DCT="$DCT" IDT="$IDT" EMAIL="$EMAIL" NAME="$NAME" python3 - <<'PY'
+          import json, os
           try: s = json.load(open("sess.json"))
           except Exception: s = {}
           try: c = json.load(open("cfg.json"))
           except Exception: c = {}
-          open("result.json","w").write(json.dumps({"session":s,"configs":c}))
+          open("result.json","w").write(json.dumps({
+              "session": s, "configs": c,
+              "replay": {"device_check_token": os.environ["DCT"],
+                         "identity_token": os.environ["IDT"],
+                         "user_info": {"email": os.environ["EMAIL"],
+                                       "name": os.environ["NAME"]}}}))
           PY
           openssl enc -aes-256-cbc -pbkdf2 -a -A -pass env:ENC_KEY \
               -in result.json -out enc.b64
